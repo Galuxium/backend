@@ -25,19 +25,19 @@ async function createChatCompletion({ model , messages, stream = false }) {
 }
 async function generateEmbedding(text) {
   try {
-    console.log("🧩 [OpenRouter] Generating embedding...");
+    
     const response = await client.post("/embeddings", {
-      model: "gpt-4o-mini",
+      model: "text-embedding-3-large",
       input: text,
     });
 
     const embedding = response.data?.data?.[0]?.embedding;
     if (!embedding) throw new Error("No embedding returned");
 
-    console.log(`✅ [OpenRouter] Embedding generated (${embedding.length} dimensions)`);
+
     return embedding;
   } catch (err) {
-    console.error("❌ [OpenRouter] Embedding error:", err.response?.data || err.message);
+    console.error("OpenRouter Embedding error: ", err.response?.data || err.message);
     // Return fallback zero vector to avoid pipeline crash
     return Array(1536).fill(0);
   }

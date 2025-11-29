@@ -14,6 +14,7 @@
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
     "@heroicons/react": "^2.2.0",
+    "@pinecone-database/pinecone": "^3.0.3",
     "@react-pdf/renderer": "^4.3.1",
     "@supabase/supabase-js": "^2.78.0",
     "archiver": "^7.0.1",
@@ -29,6 +30,7 @@
     "get-port": "^7.1.0",
     "helmet": "^8.1.0",
     "jsonwebtoken": "^9.0.2",
+    "langchain": "^1.1.1",
     "lucide-react": "^0.552.0",
     "morgan": "^1.10.1",
     "multer": "^2.0.2",

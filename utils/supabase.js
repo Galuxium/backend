@@ -1,4 +1,4 @@
-// backend/utils/supabase.js
+
 const { createClient } = require("@supabase/supabase-js");
 const dotenv = require ("dotenv");
 dotenv.config();

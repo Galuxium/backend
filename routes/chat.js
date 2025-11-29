@@ -13,23 +13,32 @@ const axios = require("axios");
  */
 router.post("/create", async (req, res) => {
   try {
-    const { userId, title = "New Chat", model = null } = req.body;
-    if (!supabase) return res.status(500).json({ error: "Supabase not configured" });
-    if (!userId) return res.status(400).json({ error: "Missing userId" });
+    
+    const { userId, title = "New Thread", model = null } = req.body;
 
-    // conversations has model_slug column (kept for compatibility)
+
+    
     const { data, error } = await supabase
       .from("conversations")
       .insert([{ user_id: userId, title }])
-      .select()
+      .select("id, user_id, title")
       .single();
     if (error) throw error;
 
-    res.json({ data });
+     return res.status(200).json({
+      data: {
+        id: data.id,
+        title: data.title,
+        url: `/chat/${data.id}`,
+      },
+    });
   } catch (err) {
     res.status(500).json({ error: String(err?.message || err) });
   }
 });
+
+
+
 
 /**
  * GET /api/chat/list?userId=...
@@ -87,8 +96,7 @@ const { data: conv, error: convErr } = await supabase
 
 if (convErr) console.warn("Failed to fetch conversation", convErr);
 
-// only update title if it’s still default ("New Chat") or null
-if (conv && (conv.title === "New Chat" || !conv.title)) {
+if (conv && role ==="user") {
   updates.title = content.length > 20 ? content.slice(0, 20) + "…" : content;
 }
 
@@ -166,106 +174,59 @@ function parseJSONSafe(raw) {
 }
 
 
+const { upsertMessageToPinecone, retrieveRelevantMessages } = require("../utils/pineconeClient");
 
 router.post("/search", async (req, res) => {
   try {
-    const ip = req.ip || req.headers["x-forwarded-for"] || "unknown";
-    await rateLimiter.consume(ip);
+    const { userId, model, userMessages } = req.body;
 
-    const { model, userMessages, modelProfile } = req.body;
-
-    console.log("Searching with model:", model);
-    if (!Array.isArray(userMessages) || userMessages.length === 0) {
-      return res.status(400).json({ error: "userMessages array required" });
-    }
-    const { data: profile, error } = await supabase
+    const { data: profile } = await supabase
       .from("model_profiles")
       .select("slug")
       .eq("id", model)
       .single();
-console.log("Model found:", profile);
-      if (error || !profile) {
-      console.error("Model not found:", model);
-      return res.status(400).json({ error: "Model not found" });
+
+    if (!Array.isArray(userMessages) || userMessages.length === 0) {
+      return res.status(400).json({ error: "userMessages array required" });
     }
-    const messages = [];
 
-    // Add system prompt if present or fallback
-    messages.push({
-      role: "system",
-      content:
-        modelProfile?.system_prompt ||
-        "You are Galuxium — an advanced assistant that is helpful, concise, and written in a friendly Galuxium voice. You were founded by Aaditya Salgaonkar.",
-    });
-
-    // Append user/assistant pairs
-    userMessages.forEach((m) => {
-      if (m && m.role && typeof m.content === "string") {
-        messages.push({ role: m.role, content: m.content });
+    // ✅ Store ONLY user messages in Pinecone
+    for (const m of userMessages) {
+      if (m.role === "user") {
+        await upsertMessageToPinecone(userId, m.id || uuidv4(), m.content);
       }
+    }
+
+    // ✅ Retrieve relevant context for last user query
+    const lastUserMessage = userMessages
+      .slice()
+      .reverse()
+      .find((m) => m.role === "user");
+
+    const context = await retrieveRelevantMessages(userId, lastUserMessage.content, 5);
+
+    const messagesWithContext = [
+      {
+        role: "system",
+        content: `You are Galuxium Intelligence — an advanced assistant developed by Galuxium team. Galuxium is cofounded by Aaditya Salgaonkar. Use the following personalized memory:\n${context.join("\n")}`,
+      },
+      ...userMessages,
+    ];
+
+    // Generate response
+    const response = await createChatCompletion({
+      model: profile.slug,
+      messages: messagesWithContext,
     });
 
-    // Call OpenRouter (non-stream)
-    const providerResp = await createChatCompletion({ model:profile.slug, messages, stream: false });
-
-    return res.json({ ok: true, providerResp });
+    return res.json({ ok: true, providerResp: response });
   } catch (err) {
-    console.error("openrouter error", err?.response?.data || err.message);
-    return res.status(500).json({
-      error: "openrouter proxy failed",
-      detail: err?.message || err,
-    });
+    console.error("RAG error:", err);
+    res.status(500).json({ error: "RAG query failed", detail: err.message || err });
   }
 });
 
-// router.post("/search", async (req, res) => {
-//   try {
-//     const ip = req.ip || req.headers["x-forwarded-for"] || "unknown";
-//     await rateLimiter.consume(ip);
 
-//     const {userId, model, userMessages, modelProfile } = req.body;
-//     if (!Array.isArray(userMessages) || userMessages.length === 0) {
-//       return res.status(400).json({ error: "userMessages array required" });
-//     }
-//     console.log("user",userId)
-//     // Get model slug
-//     const { data: profile, error } = await supabase
-//       .from("model_profiles")
-//       .select("slug")
-//       .eq("id", model)
-//       .single();
-
-//     if (error || !profile) {
-//       console.error("Model not found:", model);
-//       return res.status(400).json({ error: "Model not found" });
-//     }
-
-
-//     const messages = [
-//       {
-//         role: "system",
-//         content:
-//           modelProfile?.system_prompt ||
-//           "You are Galuxium — an advanced assistant that is helpful, concise, and written in a friendly Galuxium voice. You were founded by Aaditya Salgaonkar.",
-//       },
-//       ...userMessages,
-//     ];
-
-//     const providerResp = await createChatCompletion({
-//       model: profile.slug,
-//       messages,
-//       stream: false,
-//     });
-
-//     return res.json({ ok: true, providerResp });
-//   } catch (err) {
-//     console.error("❌ openrouter error", err?.response?.data || err.message);
-//     return res.status(500).json({
-//       error: "openrouter proxy failed",
-//       detail: err?.message || err,
-//     });
-//   }
-// });
 
 router.get("/models", async (req, res) => {
   try {
@@ -283,23 +244,49 @@ router.get("/models", async (req, res) => {
 });
 
 
-router.get("/:conversationId", async (req, res) => {
-  try {
-    const { conversationId } = req.params;
-    if (!supabase) return res.status(500).json({ error: "Supabase not configured" });
+// router.get("/:conversationId", async (req, res) => {
+//   try {
+//     const { conversationId } = req.params;
+//     if (!supabase) return res.status(500).json({ error: "Supabase not configured" });
 
+//     const { data, error } = await supabase
+//       .from("messages")
+//       .select("*")
+//       .eq("conversation_id", conversationId)
+//       .order("created_at", { ascending: true });
+//     if (error) throw error;
+
+//     res.json({ data });
+//   } catch (err) {
+//     res.status(500).json({ error: String(err?.message || err) });
+//   }
+// });
+// backend/routes/chat.js
+router.get("/:conversationId", async (req, res) => {
+  const { conversationId } = req.params;
+  console.log("📩 Fetch conversation for ID:", conversationId);
+
+  try {
     const { data, error } = await supabase
       .from("messages")
       .select("*")
       .eq("conversation_id", conversationId)
       .order("created_at", { ascending: true });
+
     if (error) throw error;
 
-    res.json({ data });
+    if (!data || data.length === 0) {
+      console.log("⚠️ No messages found for:", conversationId);
+      return res.status(200).json({ data: [] }); // ✅ still valid, not error
+    }
+
+    res.status(200).json({ data });
   } catch (err) {
-    res.status(500).json({ error: String(err?.message || err) });
+    console.error("Fetch conversation failed:", err);
+    res.status(500).json({ error: err.message });
   }
 });
+
 
 router.post("/updateTokens", async (req, res) => {
   const { userId, tokens,userTokens,assistantTokens } = req.body;
